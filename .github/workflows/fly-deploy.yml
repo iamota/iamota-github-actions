@@ -3,17 +3,29 @@ name: Fly.io Deploy (Canonical)
 # Deploys a Fly.io-hosted app via `flyctl deploy --remote-only`. Branch-per-
 # environment: the caller passes `branch` (pins the GitHub Environment for
 # secrets) and, for multi-environment apps, `config` (selects fly.<config>.toml).
+# Each environment's FLY_API_TOKEN is a deploy token scoped to that
+# environment's Fly app (`fly tokens create deploy -a <app>`), never an org token.
 #
 # Runtime secrets: this workflow stages only the two universal Shopify app
 # secrets (SHOPIFY_API_KEY, SHOPIFY_API_SECRET) needed for OAuth. App-specific
 # secrets (Stripe, Google, etc.) persist on the Fly app once set, so set them
 # once at provisioning time with `fly secrets set` — they do not need to be
 # re-staged on every deploy. See iamota-ai instructions/dev/ci-cd.md + fly-io.md.
+#
+# Optional inputs for apps that build more than the repo as committed (all
+# default to the behaviour above): `ref` builds another branch than the one
+# that triggered the run, `artifact` adds files a caller job prepared before
+# the build, `build_args` / NPM_TOKEN feed the Docker build, `app` / `ha`
+# tune the flyctl deploy, and `cancel_in_progress` keeps an in-flight deploy.
 
 on:
     workflow_call:
         inputs:
             branch:
+                description: >-
+                    The environment being deployed: names the GitHub Environment
+                    whose secrets the job uses. Branch-per-environment, so normally
+                    github.ref_name.
                 type: string
                 required: true
             config:
@@ -25,6 +37,58 @@ on:
                 type: string
                 required: false
                 default: ""
+            ref:
+                description: >-
+                    Git ref to check out and build. Empty = the commit that
+                    triggered the run. Set it when the run's ref isn't the code to
+                    deploy, e.g. a repository_dispatch (which always runs on the
+                    default branch) deploying the `dev` environment: pass `dev`.
+                type: string
+                required: false
+                default: ""
+            app:
+                description: >-
+                    Fly app name passed to `--app`. Empty = the `app` in the
+                    selected fly.toml.
+                type: string
+                required: false
+                default: ""
+            ha:
+                description: >-
+                    Set to 'false' to pass `--ha=false` (one machine per process
+                    group, no standby): for apps that keep state in memory.
+                type: string
+                required: false
+                default: "true"
+            build_args:
+                description: >-
+                    Docker build args, one KEY=VALUE per line, each passed as
+                    `--build-arg`. Values are passed as single arguments, never
+                    through a shell.
+                type: string
+                required: false
+                default: ""
+            artifact:
+                description: >-
+                    Name of an artifact a caller job uploaded in this run, downloaded
+                    into `artifact_path` after checkout and before the build (e.g.
+                    content staged from another repo into the image).
+                type: string
+                required: false
+                default: ""
+            artifact_path:
+                description: "Where `artifact` is extracted, relative to the repo root."
+                type: string
+                required: false
+                default: "."
+            cancel_in_progress:
+                description: >-
+                    Cancel an in-flight deploy of the same environment when a newer
+                    one starts. Set false for apps whose deploys must run to the end
+                    in order (e.g. blue-green deploys).
+                type: boolean
+                required: false
+                default: true
             remote_only:
                 description: "Build on Fly's remote builder (no local Docker daemon)."
                 type: string
@@ -60,12 +124,17 @@ on:
                 required: false
             DOCKERHUB_TOKEN:
                 required: false
+            # Passed to the Docker build as the build secret `npm_token`, for images
+            # that install private @iamota/* packages from GitHub Packages. Callers
+            # pass their own `secrets.GITHUB_TOKEN` and grant `packages: read`.
+            NPM_TOKEN:
+                required: false
 
 permissions: {}
 
 concurrency:
     group: iamota-fly-deploy-${{ github.repository }}-${{ inputs.branch || github.ref || github.run_id }}
-    cancel-in-progress: true
+    cancel-in-progress: ${{ inputs.cancel_in_progress }}
 
 jobs:
     deploy:
@@ -76,7 +145,15 @@ jobs:
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.ref }}
                   persist-credentials: false
+
+            - name: Download prepared files (${{ inputs.artifact }})
+              if: ${{ inputs.artifact != '' }}
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: ${{ inputs.artifact }}
+                  path: ${{ inputs.artifact_path }}
 
             - name: Login to Docker Hub
               if: ${{ inputs.dockerhub_login == 'true' }}
@@ -95,14 +172,22 @@ jobs:
               env:
                   FLY_API_TOKEN     : ${{ secrets.FLY_API_TOKEN }}
                   CONFIG_NAME       : ${{ inputs.config }}
+                  APP_NAME          : ${{ inputs.app }}
+                  HA                : ${{ inputs.ha }}
+                  BUILD_ARGS        : ${{ inputs.build_args }}
                   REMOTE_ONLY       : ${{ inputs.remote_only }}
                   SHOPIFY_API_KEY   : ${{ secrets.SHOPIFY_API_KEY }}
                   SHOPIFY_API_SECRET: ${{ secrets.SHOPIFY_API_SECRET }}
+                  NPM_TOKEN         : ${{ secrets.NPM_TOKEN }}
               run: |
                   set -euo pipefail
-                  CONFIG_ARGS=()
+                  # --config / --app apply to both the secret staging and the deploy.
+                  TARGET_ARGS=()
                   if [ -n "${CONFIG_NAME}" ]; then
-                      CONFIG_ARGS=(--config "fly.${CONFIG_NAME}.toml")
+                      TARGET_ARGS+=(--config "fly.${CONFIG_NAME}.toml")
+                  fi
+                  if [ -n "${APP_NAME}" ]; then
+                      TARGET_ARGS+=(--app "${APP_NAME}")
                   fi
 
                   SECRET_ARGS=()
@@ -114,18 +199,27 @@ jobs:
                   fi
 
                   if [ "${#SECRET_ARGS[@]}" -gt 0 ]; then
-                      flyctl secrets set "${SECRET_ARGS[@]}" --stage "${CONFIG_ARGS[@]}"
+                      flyctl secrets set "${SECRET_ARGS[@]}" --stage "${TARGET_ARGS[@]}"
                   else
                       echo "No universal Shopify secrets provided; skipping secret staging."
                   fi
                   # Only the deploy needs the Shopify values; drop them first.
                   unset SHOPIFY_API_KEY SHOPIFY_API_SECRET
 
-                  ARGS=(deploy)
+                  ARGS=(deploy "${TARGET_ARGS[@]}")
                   if [ "${REMOTE_ONLY}" = "true" ]; then
                       ARGS+=(--remote-only)
                   fi
-                  if [ -n "${CONFIG_NAME}" ]; then
-                      ARGS+=(--config "fly.${CONFIG_NAME}.toml")
+                  if [ "${HA}" = "false" ]; then
+                      ARGS+=(--ha=false)
                   fi
+                  while IFS= read -r line; do
+                      line="${line%$'\r'}"
+                      [ -z "${line//[[:space:]]/}" ] && continue
+                      ARGS+=(--build-arg "${line}")
+                  done <<< "${BUILD_ARGS}"
+                  if [ -n "${NPM_TOKEN:-}" ]; then
+                      ARGS+=(--build-secret "npm_token=${NPM_TOKEN}")
+                  fi
+                  unset NPM_TOKEN
                   flyctl "${ARGS[@]}"
