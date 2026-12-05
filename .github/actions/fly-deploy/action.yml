@@ -1,0 +1,149 @@
+name: "Fly Deploy"
+description: >-
+    Check out, optionally add prepared files, and `flyctl deploy` a Fly.io app.
+    The shared steps behind fly-deploy.yml and fly-deploy-github-packages.yml;
+    call one of those workflows rather than this action directly, so the job
+    runs in the branch's GitHub Environment.
+inputs:
+    ref:
+        description: "Git ref to check out and build. Empty = the commit that triggered the run."
+        required: false
+        default: ""
+    config:
+        description: "Selects fly.<config>.toml via --config. Empty = the committed fly.toml."
+        required: false
+        default: ""
+    app:
+        description: "Fly app passed to --app. Empty = the app in the selected toml."
+        required: false
+        default: ""
+    ha:
+        description: "'false' passes --ha=false (no standby machine)."
+        required: false
+        default: "true"
+    build_args:
+        description: "Docker build args, one KEY=VALUE per line, each passed as --build-arg."
+        required: false
+        default: ""
+    artifact:
+        description: "Artifact from this run to extract before the build."
+        required: false
+        default: ""
+    artifact_path:
+        description: "Where artifact is extracted, relative to the repo root."
+        required: false
+        default: "."
+    remote_only:
+        description: "Build on Fly's remote builder."
+        required: false
+        default: "true"
+    dockerhub_login:
+        description: "'true' logs in to Docker Hub before the build."
+        required: false
+        default: "false"
+    dockerhub_username:
+        required: false
+        default: ""
+    flyctl_version:
+        description: "flyctl CLI version (pinned; never latest)."
+        required: true
+    fly_api_token:
+        description: "Fly deploy token scoped to the app."
+        required: true
+    shopify_api_key:
+        required: false
+        default: ""
+    shopify_api_secret:
+        required: false
+        default: ""
+    dockerhub_token:
+        required: false
+        default: ""
+    npm_token:
+        description: "Passed to the Docker build as the build secret npm_token."
+        required: false
+        default: ""
+runs:
+    using: "composite"
+    steps:
+        - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+          with:
+              ref: ${{ inputs.ref }}
+              persist-credentials: false
+
+        - name: Download prepared files (${{ inputs.artifact }})
+          if: ${{ inputs.artifact != '' }}
+          uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          with:
+              name: ${{ inputs.artifact }}
+              path: ${{ inputs.artifact_path }}
+
+        - name: Login to Docker Hub
+          if: ${{ inputs.dockerhub_login == 'true' }}
+          uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+          with:
+              username: ${{ inputs.dockerhub_username }}
+              password: ${{ inputs.dockerhub_token }}
+
+        - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+          with:
+              version: ${{ inputs.flyctl_version }}
+
+        # Staging and deploying share one step so FLY_API_TOKEN lives in exactly
+        # one step's environment.
+        - name: Stage Fly runtime secrets and deploy
+          shell: bash
+          env:
+              FLY_API_TOKEN     : ${{ inputs.fly_api_token }}
+              CONFIG_NAME       : ${{ inputs.config }}
+              APP_NAME          : ${{ inputs.app }}
+              HA                : ${{ inputs.ha }}
+              BUILD_ARGS        : ${{ inputs.build_args }}
+              REMOTE_ONLY       : ${{ inputs.remote_only }}
+              SHOPIFY_API_KEY   : ${{ inputs.shopify_api_key }}
+              SHOPIFY_API_SECRET: ${{ inputs.shopify_api_secret }}
+              NPM_TOKEN         : ${{ inputs.npm_token }}
+          run: |
+              set -euo pipefail
+              # --config / --app apply to both the secret staging and the deploy.
+              TARGET_ARGS=()
+              if [ -n "${CONFIG_NAME}" ]; then
+                  TARGET_ARGS+=(--config "fly.${CONFIG_NAME}.toml")
+              fi
+              if [ -n "${APP_NAME}" ]; then
+                  TARGET_ARGS+=(--app "${APP_NAME}")
+              fi
+
+              SECRET_ARGS=()
+              if [ -n "${SHOPIFY_API_KEY:-}" ]; then
+                  SECRET_ARGS+=("SHOPIFY_API_KEY=${SHOPIFY_API_KEY}")
+              fi
+              if [ -n "${SHOPIFY_API_SECRET:-}" ]; then
+                  SECRET_ARGS+=("SHOPIFY_API_SECRET=${SHOPIFY_API_SECRET}")
+              fi
+
+              if [ "${#SECRET_ARGS[@]}" -gt 0 ]; then
+                  flyctl secrets set "${SECRET_ARGS[@]}" --stage "${TARGET_ARGS[@]}"
+              else
+                  echo "No universal Shopify secrets provided; skipping secret staging."
+              fi
+              # Only the deploy needs the Shopify values; drop them first.
+              unset SHOPIFY_API_KEY SHOPIFY_API_SECRET
+
+              ARGS=(deploy "${TARGET_ARGS[@]}")
+              if [ "${REMOTE_ONLY}" = "true" ]; then
+                  ARGS+=(--remote-only)
+              fi
+              if [ "${HA}" = "false" ]; then
+                  ARGS+=(--ha=false)
+              fi
+              while IFS= read -r line; do
+                  line="${line%$'\r'}"
+                  [ -z "${line//[[:space:]]/}" ] && continue
+                  ARGS+=(--build-arg "${line}")
+              done <<< "${BUILD_ARGS}"
+              if [ -n "${NPM_TOKEN:-}" ]; then
+                  ARGS+=(--build-secret "npm_token=${NPM_TOKEN}")
+              fi
+              unset NPM_TOKEN
+              flyctl "${ARGS[@]}"

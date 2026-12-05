@@ -315,13 +315,25 @@ Secrets (pass explicitly, never `secrets: inherit`; each is exposed only to the 
 - `SHOPIFY_API_KEY` (optional) — staged as a Fly secret for OAuth.
 - `SHOPIFY_API_SECRET` (optional) — staged as a Fly secret for OAuth.
 - `DOCKERHUB_TOKEN` (optional) — only when `dockerhub_login` is enabled.
-- `NPM_TOKEN` (optional) — passed to the Docker build as the build secret `npm_token`, for images that install private `@iamota/*` packages from GitHub Packages. Pass the caller's own `secrets.GITHUB_TOKEN` and grant the caller `packages: read`.
 
 Notes:
 
 - Each environment's `FLY_API_TOKEN` is a deploy token scoped to that environment's Fly app (`fly tokens create deploy -a <app> -n github-actions-<env> -x 8760h`), stored in that GitHub Environment — never an org token or a repo-level secret shared across environments.
 - Stages **only** the two universal Shopify secrets (`SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`) with `--stage`, so the app restarts once on the following `deploy`. App-specific runtime secrets (Stripe, Google, etc.) persist on the Fly app once set — set them once at provisioning with `fly secrets set`; they do not need re-staging on every deploy.
 - A failed `deploy_shopify` does not roll back `deploy_fly` — the two jobs are independent by default. Add `needs: [deploy_shopify]` in the wrapper to gate Fly on a successful Shopify deploy.
+- The steps live in the composite action `.github/actions/fly-deploy`, shared with `fly-deploy-github-packages.yml`.
+
+### `.github/workflows/fly-deploy-github-packages.yml`
+
+Purpose:
+
+- `fly-deploy.yml` for images that install private `@iamota/*` packages from GitHub Packages: the same inputs and secrets, and the job also gets `packages: read`.
+
+Notes:
+
+- The job's own `GITHUB_TOKEN` is passed to the Docker build as the build secret `npm_token`; the Dockerfile reads it with `RUN --mount=type=secret,id=npm_token ...`. No token secret to pass.
+- The caller grants `packages: read` (workflow or job `permissions`), and each package grants the caller repo read access (package settings → Manage Actions access).
+- It's a separate workflow, not an input on `fly-deploy.yml`, because a job's permissions can't be conditional and GitHub fails a run (`startup_failure`) whose callee asks for more than the caller grants, even for a job that would be skipped. Existing `fly-deploy.yml` callers grant only `contents: read`.
 
 ## AWS Deploy Workflows
 

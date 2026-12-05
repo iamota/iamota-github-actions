@@ -1,0 +1,156 @@
+name: Fly.io Deploy with GitHub Packages (Canonical)
+
+# fly-deploy.yml for images that install private @iamota/* packages from
+# GitHub Packages: the same inputs and secrets, and the job also gets
+# `packages: read`. Its own GITHUB_TOKEN goes to the Docker build as the build
+# secret `npm_token`, so the Dockerfile reads it with
+# `RUN --mount=type=secret,id=npm_token ...`. The caller grants
+# `packages: read`, and each package grants the caller repo read access
+# (package settings -> Manage Actions access).
+#
+# Branch-per-environment like fly-deploy.yml: `branch` pins the GitHub
+# Environment, whose FLY_API_TOKEN is a deploy token scoped to that
+# environment's Fly app. The steps are .github/actions/fly-deploy.
+
+on:
+    workflow_call:
+        inputs:
+            branch:
+                description: >-
+                    The environment being deployed: names the GitHub Environment
+                    whose secrets the job uses. Branch-per-environment, so normally
+                    github.ref_name.
+                type: string
+                required: true
+            config:
+                description: >-
+                    Environment token used to select fly.<config>.toml via
+                    `--config`. Leave empty for a single-environment app to use the
+                    committed fly.toml. For a multi-environment app pass the branch
+                    name (github.ref_name).
+                type: string
+                required: false
+                default: ""
+            ref:
+                description: >-
+                    Git ref to check out and build. Empty = the commit that
+                    triggered the run. Set it when the run's ref isn't the code to
+                    deploy, e.g. a repository_dispatch (which always runs on the
+                    default branch) deploying the `dev` environment: pass `dev`.
+                type: string
+                required: false
+                default: ""
+            app:
+                description: >-
+                    Fly app name passed to `--app`. Empty = the `app` in the
+                    selected fly.toml.
+                type: string
+                required: false
+                default: ""
+            ha:
+                description: >-
+                    Set to 'false' to pass `--ha=false` (one machine per process
+                    group, no standby): for apps that keep state in memory.
+                type: string
+                required: false
+                default: "true"
+            build_args:
+                description: >-
+                    Docker build args, one KEY=VALUE per line, each passed as
+                    `--build-arg`. Values are passed as single arguments, never
+                    through a shell.
+                type: string
+                required: false
+                default: ""
+            artifact:
+                description: >-
+                    Name of an artifact a caller job uploaded in this run, downloaded
+                    into `artifact_path` after checkout and before the build (e.g.
+                    content staged from another repo into the image).
+                type: string
+                required: false
+                default: ""
+            artifact_path:
+                description: "Where `artifact` is extracted, relative to the repo root."
+                type: string
+                required: false
+                default: "."
+            cancel_in_progress:
+                description: >-
+                    Cancel an in-flight deploy of the same environment when a newer
+                    one starts. Set false for apps whose deploys must run to the end
+                    in order (e.g. blue-green deploys).
+                type: boolean
+                required: false
+                default: true
+            remote_only:
+                description: "Build on Fly's remote builder (no local Docker daemon)."
+                type: string
+                required: false
+                default: "true"
+            dockerhub_login:
+                description: >-
+                    Set to 'true' only if remote builds start hitting Docker Hub's
+                    anonymous pull rate limit. Requires dockerhub_username input +
+                    DOCKERHUB_TOKEN secret.
+                type: string
+                required: false
+                default: "false"
+            dockerhub_username:
+                type: string
+                required: false
+                default: ""
+            flyctl_version:
+                description: >-
+                    flyctl CLI version to install (pinned; never "latest"). Bump
+                    deliberately, to a release at least 14 days old.
+                type: string
+                required: false
+                default: "0.4.118"
+        # Callers must pass these explicitly (`secrets: FLY_API_TOKEN: ...`), never
+        # `secrets: inherit`. Each is exposed only to the one step that uses it.
+        secrets:
+            FLY_API_TOKEN:
+                required: true
+            SHOPIFY_API_KEY:
+                required: false
+            SHOPIFY_API_SECRET:
+                required: false
+            DOCKERHUB_TOKEN:
+                required: false
+
+permissions: {}
+
+concurrency:
+    group: iamota-fly-deploy-${{ github.repository }}-${{ inputs.branch || github.ref || github.run_id }}
+    cancel-in-progress: ${{ inputs.cancel_in_progress }}
+
+jobs:
+    deploy:
+        runs-on: ubuntu-latest
+        environment: ${{ inputs.branch }}
+        permissions:
+            contents: read
+            packages: read
+        steps:
+            - name: Deploy
+              uses: iamota/iamota-github-actions/.github/actions/fly-deploy@feature/fly-deploy-v1-1
+              with:
+                  ref               : ${{ inputs.ref }}
+                  config            : ${{ inputs.config }}
+                  app               : ${{ inputs.app }}
+                  ha                : ${{ inputs.ha }}
+                  build_args        : ${{ inputs.build_args }}
+                  artifact          : ${{ inputs.artifact }}
+                  artifact_path     : ${{ inputs.artifact_path }}
+                  remote_only       : ${{ inputs.remote_only }}
+                  dockerhub_login   : ${{ inputs.dockerhub_login }}
+                  dockerhub_username: ${{ inputs.dockerhub_username }}
+                  flyctl_version    : ${{ inputs.flyctl_version }}
+                  fly_api_token     : ${{ secrets.FLY_API_TOKEN }}
+                  shopify_api_key   : ${{ secrets.SHOPIFY_API_KEY }}
+                  shopify_api_secret: ${{ secrets.SHOPIFY_API_SECRET }}
+                  dockerhub_token   : ${{ secrets.DOCKERHUB_TOKEN }}
+                  # This job's own token, with packages: read: the build secret
+                  # npm_token for images that install private @iamota/* packages.
+                  npm_token         : ${{ github.token }}
