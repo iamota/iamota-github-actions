@@ -296,8 +296,14 @@ Purpose:
 
 Inputs:
 
-- `branch` (required)
+- `branch` (required) — the environment being deployed; names the GitHub Environment whose secrets the job uses (branch-per-environment, normally `github.ref_name`).
 - `config` (optional, default empty) — environment token selecting `fly.<config>.toml` via `--config`. Empty = single-environment app (uses committed `fly.toml`). Multi-environment apps pass the branch name.
+- `ref` (optional, default empty) — git ref to check out and build; empty = the commit that triggered the run. Set it when the run's ref isn't the code to deploy, e.g. a `repository_dispatch` (always on the default branch) deploying `dev`.
+- `app` (optional, default empty) — Fly app passed to `--app`; empty = the `app` in the selected toml.
+- `ha` (optional, default `true`) — `false` passes `--ha=false` (no standby machine), for apps that keep state in memory.
+- `build_args` (optional) — Docker build args, one `KEY=VALUE` per line, each passed as `--build-arg` (never through a shell).
+- `artifact` / `artifact_path` (optional, default empty / `.`) — an artifact a caller job uploaded in the same run, extracted after checkout and before the build (e.g. content staged from another repo).
+- `cancel_in_progress` (optional boolean, default `true`) — cancel an in-flight deploy of the same environment when a newer one starts; `false` for deploys that must finish in order (blue-green).
 - `remote_only` (optional, default `true`) — build on Fly's remote builder (no local Docker daemon).
 - `dockerhub_login` (optional, default `false`) — add a Docker Hub login step; set only when remote builds hit Docker Hub's anonymous pull rate limit.
 - `dockerhub_username` (optional) — pair with the `DOCKERHUB_TOKEN` secret.
@@ -312,8 +318,22 @@ Secrets (pass explicitly, never `secrets: inherit`; each is exposed only to the 
 
 Notes:
 
+- Each environment's `FLY_API_TOKEN` is a deploy token scoped to that environment's Fly app (`fly tokens create deploy -a <app> -n github-actions-<env> -x 8760h`), stored in that GitHub Environment — never an org token or a repo-level secret shared across environments.
 - Stages **only** the two universal Shopify secrets (`SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`) with `--stage`, so the app restarts once on the following `deploy`. App-specific runtime secrets (Stripe, Google, etc.) persist on the Fly app once set — set them once at provisioning with `fly secrets set`; they do not need re-staging on every deploy.
 - A failed `deploy_shopify` does not roll back `deploy_fly` — the two jobs are independent by default. Add `needs: [deploy_shopify]` in the wrapper to gate Fly on a successful Shopify deploy.
+- The steps live in the composite action `.github/actions/fly-deploy`, shared with `fly-deploy-github-packages.yml`.
+
+### `.github/workflows/fly-deploy-github-packages.yml`
+
+Purpose:
+
+- `fly-deploy.yml` for images that install private `@iamota/*` packages from GitHub Packages: the same inputs and secrets, and the job also gets `packages: read`.
+
+Notes:
+
+- The job's own `GITHUB_TOKEN` is passed to the Docker build as the build secret `npm_token`; the Dockerfile reads it with `RUN --mount=type=secret,id=npm_token ...`. No token secret to pass.
+- The caller grants `packages: read` (workflow or job `permissions`), and each package grants the caller repo read access (package settings → Manage Actions access).
+- It's a separate workflow, not an input on `fly-deploy.yml`, because a job's permissions can't be conditional and GitHub fails a run (`startup_failure`) whose callee asks for more than the caller grants, even for a job that would be skipped. Existing `fly-deploy.yml` callers grant only `contents: read`.
 
 ## AWS Deploy Workflows
 

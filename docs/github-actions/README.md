@@ -8,6 +8,7 @@ This folder is the source of truth for shared automation maintained in `iamota-g
 
 - `.github/workflows/aws-lambda-deploy.yml`
 - `.github/workflows/fly-deploy.yml`
+- `.github/workflows/fly-deploy-github-packages.yml`
 - `.github/workflows/github-npm-publish.yml`
 - `.github/workflows/github-warn-merge-conflicts.yml`
 - `.github/workflows/github-warn-possible-conflicts.yml`

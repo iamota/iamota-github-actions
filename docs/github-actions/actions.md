@@ -406,6 +406,12 @@ Outputs:
 
 - `ref` (resolved ref)
 
+### `.github/actions/fly-deploy/action.yml`
+
+The steps behind `fly-deploy.yml` and `fly-deploy-github-packages.yml`: checkout (optional `ref`), optional artifact download, optional Docker Hub login, pinned flyctl, Shopify secret staging and `flyctl deploy`. Call one of those workflows rather than this action, so the job runs in the branch's GitHub Environment.
+
+Inputs: the workflows' inputs (`ref`, `config`, `app`, `ha`, `build_args`, `artifact`, `artifact_path`, `remote_only`, `dockerhub_login`, `dockerhub_username`, `flyctl_version`) plus the values the workflows pass from secrets (`fly_api_token`, `shopify_api_key`, `shopify_api_secret`, `dockerhub_token`, `npm_token`).
+
 ## Claude Helpers
 
 ### `.github/actions/claude-plugins-validate/action.yml`
