@@ -134,7 +134,7 @@ jobs:
             packages: read
         steps:
             - name: Deploy
-              uses: iamota/iamota-github-actions/.github/actions/fly-deploy@feature/fly-deploy-v1-1
+              uses: iamota/iamota-github-actions/.github/actions/fly-deploy@v1
               with:
                   ref               : ${{ inputs.ref }}
                   config            : ${{ inputs.config }}
