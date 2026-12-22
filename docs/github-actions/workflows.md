@@ -98,12 +98,15 @@ Inputs:
 Secrets:
 
 - `SHOPIFY_THEME_ACCESS_TOKEN` (required)
+- `VITALS_DEPLOY_HOOK` (optional; environment secret, `true` turns on the iamota Vitals step, anything else or unset leaves it off)
+- `VITALS_DEPLOY_TOKEN` (optional; environment secret, the bearer token for iamota Vitals)
 
 Notes:
 
 - Uses `shopify-theme-prepare` to auto-resolve effective output path.
 - `--allow-live` enabled only for production/prod branch names.
 - Deletes are blocked by default; enabled only if commit message contains `[Allow Delete]`.
+- **iamota Vitals (off by default):** when the branch environment sets `VITALS_DEPLOY_HOOK=true`, the last step (`vitals-deploy-notify`) tells [iamota Vitals](https://vitals.iamota.com) about each store pushed. If the pushed theme is the store's live theme, Vitals tests every tracked page and marks the deploy on its trends; otherwise it tests the pages on the pushed theme as a preview. Stores Vitals doesn't track are skipped with a notice. The step is `continue-on-error` with a 30 s call timeout, so it never fails a deploy.
 
 ### `.github/workflows/shopify-theme-ci.yml`
 
