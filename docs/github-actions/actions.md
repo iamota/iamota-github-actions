@@ -122,6 +122,28 @@ Outputs:
 - `raw_json` (when `json=1`)
 - `preview_url` (when available)
 
+### `.github/actions/vitals-deploy-notify/action.yml`
+
+Tells iamota Vitals a theme was pushed (`POST /hooks/deploy`). Used by `shopify-theme-deploy.yml` when `VITALS_DEPLOY_HOOK=true`.
+
+Inputs:
+
+- `vitals_token` (required; the `VITALS_DEPLOY_TOKEN` secret)
+- `store` (required; handle or `.myshopify.com`)
+- `theme_id` (required; an id or `live`)
+- `shopify_token` (required; theme access token, used only to ask Shopify which theme is live)
+- `branch` (required)
+- `vitals_url` (optional, default `https://vitals.iamota.com`)
+
+Notes:
+
+- Sends `live: true` only when the pushed theme is the store's live theme right now; `ALLOW_LIVE` alone doesn't count.
+- Never fails: a missing token, an unknown store or a Vitals outage is a `::notice`. Writes one line to the job summary on success.
+
+Outputs:
+
+- `response` (Vitals' JSON answer; empty when the call failed)
+
 ### `.github/actions/shopify-theme-backup/action.yml`
 
 Backs up a theme and optionally zips output.

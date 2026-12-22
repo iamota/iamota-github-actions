@@ -52,6 +52,11 @@ on:
         secrets:
             SHOPIFY_THEME_ACCESS_TOKEN:
                 required: false
+            # iamota Vitals deploy hook: off unless the environment secret VITALS_DEPLOY_HOOK is "true".
+            VITALS_DEPLOY_HOOK:
+                required: false
+            VITALS_DEPLOY_TOKEN:
+                required: false
 
 permissions: {}
 
@@ -205,6 +210,7 @@ jobs:
             RAW_JSON                      : ${{ inputs.json }}
             RAW_SHOPIFY_THEME_ID          : ${{ inputs.SHOPIFY_THEME_ID }}
             RAW_SHOPIFY_THEME_ACCESS_TOKEN: ${{ secrets.SHOPIFY_THEME_ACCESS_TOKEN }}
+            VITALS_DEPLOY_HOOK            : ${{ secrets.VITALS_DEPLOY_HOOK }}
 
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -464,3 +470,18 @@ jobs:
                   nodelete  : ${{ env.NODELETE_INPUT }}
                   ignore    : ${{ steps.resolve_ignore.outputs.value }}
                   json      : ${{ steps.resolve_json.outputs.value }}
+
+            # Off by default. With the environment secret VITALS_DEPLOY_HOOK=true (and
+            # VITALS_DEPLOY_TOKEN), iamota Vitals tests the store's tracked pages on what was
+            # just pushed. Fails open: a Vitals outage never fails the deploy.
+            - name: Notify iamota Vitals
+              if: ${{ env.VITALS_DEPLOY_HOOK == 'true' }}
+              continue-on-error: true
+              timeout-minutes: 3
+              uses: iamota/iamota-github-actions/.github/actions/vitals-deploy-notify@v1
+              with:
+                  vitals_token : ${{ secrets.VITALS_DEPLOY_TOKEN }}
+                  store        : ${{ env.TARGET_STORE }}
+                  theme_id     : ${{ steps.resolve_theme_id.outputs.value }}
+                  shopify_token: ${{ steps.resolve_token_effective.outputs.value }}
+                  branch       : ${{ inputs.branch }}

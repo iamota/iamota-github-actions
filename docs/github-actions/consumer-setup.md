@@ -62,6 +62,11 @@ Repository/org secrets:
 - `LHCI_GITHUB_APP_TOKEN`
 - `IAMOTA_ACTIONS_READ_TOKEN` (recommended when consuming private shared repo helpers)
 
+Optional, per **environment** (only on environments that deploy a store iamota Vitals tracks):
+
+- `VITALS_DEPLOY_HOOK` = `true` turns on the Vitals step in `shopify-theme-deploy.yml`. Leave it unset everywhere else; the step is off by default.
+- `VITALS_DEPLOY_TOKEN`: the deploy hook token (the web app's `DEPLOY_HOOK_TOKEN` in iamota Vitals). Set it with `gh secret set VITALS_DEPLOY_TOKEN --env <env> --repo iamota/<repo>` from stdin, never on the command line.
+
 Token note:
 
 - `IAMOTA_ACTIONS_READ_TOKEN` can be a fine-grained PAT with `Contents: Read` for `iamota/iamota-github-actions` (or broader org coverage if preferred).

@@ -1,0 +1,70 @@
+name: "iamota Vitals Deploy Notify"
+description: >-
+    Tells iamota Vitals a theme was pushed, so it tests the store's tracked pages: on the live
+    theme when the push went live (and marks the deploy on the site's trends), else on the pushed
+    theme as a preview. Fails open: every failure is a notice, never a failed step.
+inputs:
+    vitals_token:
+        description: "Bearer token for POST /hooks/deploy (the environment secret VITALS_DEPLOY_TOKEN)"
+        required: true
+    store:
+        description: "The store pushed to (.myshopify.com)"
+        required: true
+    theme_id:
+        description: "The theme pushed: an id or 'live'"
+        required: true
+    shopify_token:
+        description: "Theme access token, to ask Shopify which theme is live"
+        required: true
+    branch:
+        required: true
+    vitals_url:
+        default: "https://vitals.iamota.com"
+outputs:
+    response:
+        description: "Vitals' JSON answer (empty when the call failed)"
+        value: ${{ steps.notify.outputs.response }}
+runs:
+    using: "composite"
+    steps:
+        - id: notify
+          shell: bash
+          env:
+              VITALS_TOKEN: ${{ inputs.vitals_token }}
+              STORE: ${{ inputs.store }}
+              THEME_INPUT: ${{ inputs.theme_id }}
+              SHOPIFY_TOKEN: ${{ inputs.shopify_token }}
+              BRANCH: ${{ inputs.branch }}
+              VITALS_URL: ${{ inputs.vitals_url }}
+              REPO: ${{ github.repository }}
+              SHA: ${{ github.sha }}
+              RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          run: |
+              set -uo pipefail
+              notice() { echo "::notice title=iamota Vitals::$1"; exit 0; }
+              [ -n "${VITALS_TOKEN}" ] || notice "VITALS_DEPLOY_TOKEN isn't set for this environment: skipped."
+              RESOLVE="${GITHUB_ACTION_PATH}/../../scripts/shopify/shopify-theme-id-resolve.mjs"
+              STORE="$(printf '%s' "${STORE}" | tr '[:upper:]' '[:lower:]')"
+              case "${STORE}" in *.myshopify.com) ;; *) STORE="${STORE}.myshopify.com" ;; esac
+              THEME_ID="$(node "${RESOLVE}" --store "${STORE}" --theme-id "${THEME_INPUT}" --token "${SHOPIFY_TOKEN}" 2>/dev/null)" || THEME_ID=""
+              LIVE_ID="$(node "${RESOLVE}" --store "${STORE}" --theme-id live --token "${SHOPIFY_TOKEN}" 2>/dev/null)" || LIVE_ID=""
+              [ -n "${THEME_ID}" ] || notice "Couldn't resolve the pushed theme id on ${STORE}: skipped."
+              # Unknown live theme: report a preview, which still tests the pushed theme.
+              LIVE=false
+              [ -n "${LIVE_ID}" ] && [ "${LIVE_ID}" = "${THEME_ID}" ] && LIVE=true
+              BODY="$(jq -nc --arg store "${STORE}" --arg themeId "${THEME_ID}" --argjson live "${LIVE}" \
+                --arg repo "${REPO}" --arg branch "${BRANCH}" --arg sha "${SHA}" --arg runUrl "${RUN_URL}" \
+                '{store:$store, themeId:$themeId, live:$live, repo:$repo, branch:$branch, sha:$sha, runUrl:$runUrl}')"
+              OUT="$(mktemp)"
+              CODE="$(curl -sS -o "${OUT}" -w '%{http_code}' --max-time 30 -X POST "${VITALS_URL%/}/hooks/deploy" \
+                -H "Authorization: Bearer ${VITALS_TOKEN}" -H "Content-Type: application/json" --data "${BODY}")" || CODE="000"
+              RESP="$(cat "${OUT}" 2>/dev/null)"
+              if [ "${CODE}" != "200" ]; then
+                ERR="$(printf '%s' "${RESP}" | jq -r '.error // empty' 2>/dev/null)"
+                notice "Vitals answered ${CODE}${ERR:+: ${ERR}}. The deploy itself is unaffected."
+              fi
+              echo "response=${RESP}" >> "$GITHUB_OUTPUT"
+              SUMMARY="$(printf '%s' "${RESP}" | jq -r '"iamota Vitals: testing \(.queued + .existing) of \(.pages) pages of [\(.site)](\(.url)) on the \(.theme)."' 2>/dev/null)"
+              echo "${SUMMARY}"
+              [ -n "${SUMMARY}" ] && echo "${SUMMARY}" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
